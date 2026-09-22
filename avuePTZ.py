@@ -100,6 +100,8 @@ class AVUE(Pelco):
 
         self.IRmode = False
         self.wiperMode = False
+        self._irTimer = None
+        self._irLock = threading.Lock()
 
         #### TODO consider removing extended commands
 
@@ -228,18 +230,36 @@ class AVUE(Pelco):
         #### FIXME figure out a way to home the elevation
         raise NotImplementedError("TBD")
 
+    IR_AUTO_OFF_SECS = 2 * 60 + 30  # auto shut off IR 2 min 30 sec after it's turned on
+
     def irMode(self, onOff):
         """Turn the IR illuminator on or off
 
           N.B. The camera automatically shifts to IR mode when the illuminator
                is turned on, and back to normal color mode when it's turned off
 
+          N.B. When turned on, the illuminator is automatically turned back off
+               after IR_AUTO_OFF_SECS unless turned off (or back on) sooner
+
           Inputs:
             onOff: bool that turn the IR illuminator on if True and off if False
         """
         logging.debug(f"irMode: {onOff}")
-        self.IRmode = onOff
-        self.preset("Call" if onOff else "Set", 62)
+        with self._irLock:
+            if self._irTimer:
+                self._irTimer.cancel()
+                self._irTimer = None
+            self.IRmode = onOff
+            self.preset("Call" if onOff else "Set", 62)
+            if onOff:
+                self._irTimer = threading.Timer(self.IR_AUTO_OFF_SECS, self._irAutoOff)
+                self._irTimer.start()
+
+    def _irAutoOff(self):
+        """Timer callback that turns the IR illuminator back off after IR_AUTO_OFF_SECS
+        """
+        logging.debug("irMode: auto-off after timeout")
+        self.irMode(False)
 
     def wiper(self):
         """Run the camera's wiper for five cycles
