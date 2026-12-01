@@ -123,7 +123,14 @@ sudo systemctl status avuePTZ
 ```
 
 The service runs as user `jdn` and uses the venv at `/home/jdn/Code/avuePTZ/venv`.
-The `-i` flag in `ExecStart` selects the video device index; verify with
+For Home Assistant, create `/etc/avuePTZ/mqtt.env` with the MQTT credentials
+(see [Home Assistant](#home-assistant)). After editing the unit, re-copy it and run
+`sudo systemctl daemon-reload` before restarting, or the old arguments stay in effect.
+Confirm what is actually running with
+`ps -o args= -p $(systemctl show -p MainPID --value avuePTZ)`.
+
+The `-i` flag in `ExecStart` selects the video device index (`-i N` → `/dev/videoN`,
+default 0); verify with
 `v4l2-ctl --list-devices` and update if it differs from the current setting.
 
 `avueVideo.service` and `avueLogger.service` are **permanently deprecated** (see `DEPRECATED/`).
@@ -165,12 +172,32 @@ avuePTZ integrates with Home Assistant via **MQTT discovery** (controls) and HA'
 **MJPEG IP Camera** integration (video).
 
 **Controls.** Start `avuePTZ.py` with `-m <mqttBroker>` (and optionally `--mqttPort <port>`,
-default 1883). Without `-m`, MQTT is disabled. Broker credentials, if needed, are read from
-the `MQTT_USERNAME` / `MQTT_PASSWORD` environment variables; the service loads them from
-the optional (git-ignored) file `/home/jdn/Code/avuePTZ/mqtt.env`:
+default 1883). Without `-m`, MQTT is disabled.
+
+The broker must be the one HA's MQTT integration is connected to — here, HA's own
+**Mosquitto broker add-on** at `192.168.166.5` (`homeassistant.local`). Publishing to any
+other broker (e.g. the Mosquitto on gpuServer1) succeeds silently but nothing appears in HA.
+Use the IP address: `.local` names need mDNS on the Pi, and an unresolvable name only
+produces a retry warning.
+
+The add-on rejects anonymous clients, so credentials are required. They are read from the
+`MQTT_USERNAME` / `MQTT_PASSWORD` environment variables, which the service loads from
+`/etc/avuePTZ/mqtt.env` (outside the repo, so it is never committed):
 ```
-MQTT_USERNAME=avue
-MQTT_PASSWORD=secret
+MQTT_USERNAME=mqttUser
+MQTT_PASSWORD=<password>
+```
+* The variable names must be exact — e.g. `MQTT_USER` is silently ignored and the client
+  connects anonymously.
+* Usernames are case-sensitive (`mqttUser` ≠ `mqttuser`).
+* Use Unix line endings; a Windows `\r` becomes part of the password. Check with `cat -A`.
+* The user must be an HA user (*Settings → People → Users*, non-admin is fine) or listed under
+  the add-on's `logins:` option. `homeassistant` and `addons` are reserved names.
+* `EnvironmentFile=-...` means a missing file is ignored without error.
+
+Test credentials independently of the service:
+```bash
+mosquitto_sub -h 192.168.166.5 -u mqttUser -P '<password>' -v -t 'avueptz/#' -W 4
 ```
 A device named **Avue PTZ** appears in HA under the MQTT integration with:
 
@@ -194,8 +221,14 @@ Move Speed, Nudge Duration and Preset ID are held in memory and reset to default
 (32, 0.5 s, 1) when avuePTZ restarts.
 
 **Video.** In HA: *Settings → Devices & services → Add integration → MJPEG IP Camera*:
-* MJPEG URL: `http://avue.lan:8080/stream.mjpg`
-* Still image URL: `http://avue.lan:8080/snapshot`
+* MJPEG URL: `http://192.168.166.3:8080/stream.mjpg`
+* Still image URL: `http://192.168.166.3:8080/snapshot`
+* No username/password; leave *Verify SSL* off.
+
+Use the IP rather than `avue.lan`, since HA's containers may not resolve LAN names the same way.
+Do **not** use the *Generic Camera* integration with `/stream.mjpg` as its stream source: HA
+routes that through go2rtc (WebRTC, with an Opus audio track), which cannot open this source
+and fails with `Failed to start the WebRTC stream ... DESCRIBE failed: 404 (Not Found)`.
 
 Example dashboard card:
 ```yaml
@@ -227,7 +260,8 @@ cards:
 ```
 
 If latency in the HA dashboard becomes a problem, the next step is to feed
-`/stream.mjpg` through HA's built-in go2rtc for WebRTC playback.
+`/stream.mjpg` through go2rtc for WebRTC playback. Note that the Generic Camera route
+to go2rtc fails (see above), so this would need an explicit go2rtc stream configuration.
 
 ### REST API
 
@@ -325,6 +359,21 @@ CPU temperature and WiFi RSSI are also published via MQTT to the
 **`from systemd.daemon import Notification` ImportError:**
 * The Debian `python3-systemd` package does not export `Notification`. A local shim class
   is defined in `avuePTZ.py` — do not add `systemd-python` from PyPI.
+
+**Avue PTZ device doesn't appear in Home Assistant:**
+
+Check the log with `journalctl -u avuePTZ -n 30` (the service runs at `-L WARNING`, so a
+successful connection is not logged):
+
+| Log line | Meaning |
+|---|---|
+| `MQTT: connect to <broker> failed: Not authorized` | Bad or missing credentials. Check `/etc/avuePTZ/mqtt.env` (names, case, line endings — see above) and what the process received: `sudo cat /proc/<pid>/environ \| tr '\0' '\n' \| grep MQTT` |
+| `MQTT: cannot reach broker <host>:<port>, retrying` | Host name doesn't resolve, or nothing is listening on that port |
+| `MQTT: disconnected from <broker>: ...` repeating | Another client uses the same client ID (`avueptz`) and they keep kicking each other off; a single one right after `Not authorized` is just the broker closing the rejected connection |
+| nothing | Connected. Make sure it is HA's broker: subscribe with `mosquitto_sub` as shown above and look for retained `homeassistant/+/avueptz/...` configs and `avueptz/status online` |
+
+Other MQTT clients on the Pi (e.g. rpiTelemetry) don't affect authentication; each connection
+authenticates on its own.
 
 ## TODO
 * Make a tool to set the camera's baudrate
