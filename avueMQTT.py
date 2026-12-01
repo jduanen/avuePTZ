@@ -84,6 +84,8 @@ class HAMqtt():
             self.client.username_pw_set(username, password)
         self.client.will_set(AVAIL_TOPIC, "offline", retain=True)
         self.client.on_connect = self._onConnect
+        self.client.on_connect_fail = self._onConnectFail
+        self.client.on_disconnect = self._onDisconnect
         self.client.on_message = self._onMessage
 
     def start(self):
@@ -164,6 +166,12 @@ class HAMqtt():
         self._publishDiscovery()
         client.subscribe(f"{BASE}/+/set")
         self.publishState(force=True)
+
+    def _onConnectFail(self, client, userdata):
+        logging.warning(f"MQTT: cannot reach broker {self.broker}:{self.port}, retrying")
+
+    def _onDisconnect(self, client, userdata, flags, reasonCode, properties):
+        logging.warning(f"MQTT: disconnected from {self.broker}: {reasonCode}, retrying")
 
     def _onMessage(self, client, userdata, msg):
         objectId = msg.topic.split('/')[1]
