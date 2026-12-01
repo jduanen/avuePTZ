@@ -8,7 +8,13 @@ User=jdn
 Group=jdn
 WorkingDirectory=/home/jdn/Code/avuePTZ
 EnvironmentFile=-/etc/avuePTZ/mqtt.env
-ExecStart=/home/jdn/Code/avuePTZ/venv/bin/python /home/jdn/Code/avuePTZ/avuePTZ.py -L WARNING -l /dev/null -i 0 -m 192.168.166.5
+ExecStart=/home/jdn/Code/avuePTZ/venv/bin/python \
+  /home/jdn/Code/avuePTZ/avuePTZ.py \
+  --broker 192.168.166.5 \
+  --interval 0 \
+  --user ${MQTT_USER} \
+  --password ${MQTT_PASSWORD} \
+  -L WARNING
 Restart=always
 RestartSec=10
 
