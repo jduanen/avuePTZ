@@ -86,7 +86,7 @@ The Pi has been modified with a U.FL connector for an external WiFi antenna.
 #### 1. System packages
 
 ```bash
-sudo apt install git ffmpeg python3-systemd python3-serial
+sudo apt install git ffmpeg python3-systemd python3-serial python3-paho-mqtt
 ```
 
 `python3-systemd` and `python3-serial` **must** come from apt. They cannot be
@@ -149,6 +149,85 @@ Works on desktop (Brave, Firefox, Chrome) and mobile (Chrome on Android).
 | Wiper | Triggers one wiper cycle; button locks for 30 s |
 
 Additional legacy pages: `/motion` (desktop, no video), `/mobile` (mobile, no video).
+
+**Video endpoints:**
+
+| Endpoint | Description |
+|---|---|
+| `/snapshot` | Latest frame as a single `image/jpeg` |
+| `/stream.mjpg` | Continuous `multipart/x-mixed-replace` MJPEG stream (for Home Assistant, VLC, etc.) |
+
+Both are fed from the same capture thread, so extra viewers don't add FFmpeg load.
+
+### Home Assistant
+
+avuePTZ integrates with Home Assistant via **MQTT discovery** (controls) and HA's
+**MJPEG IP Camera** integration (video).
+
+**Controls.** Start `avuePTZ.py` with `-m <mqttBroker>` (and optionally `--mqttPort <port>`,
+default 1883). Without `-m`, MQTT is disabled. Broker credentials, if needed, are read from
+the `MQTT_USERNAME` / `MQTT_PASSWORD` environment variables; the service loads them from
+the optional (git-ignored) file `/home/jdn/Code/avuePTZ/mqtt.env`:
+```
+MQTT_USERNAME=avue
+MQTT_PASSWORD=secret
+```
+A device named **Avue PTZ** appears in HA under the MQTT integration with:
+
+| Type | Entities |
+|---|---|
+| Switch | IR, Auto Focus, Auto Iris, AGC, AWB, BLC |
+| Button (nudge) | Pan Left/Right, Tilt Up/Down, Zoom In/Out, Focus Near/Far, Iris Open/Close — each press moves for *Nudge Duration* then stops |
+| Button | Stop, Home, Zoom Wide, Wiper, Call Preset, Save Preset |
+| Number (config) | Move Speed (0–63), Nudge Duration (0.1–5 s), Preset ID (1–61; 62/63 are reserved for IR/wiper) |
+
+MQTT topics:
+
+| Topic | Description |
+|---|---|
+| `homeassistant/<component>/avueptz/<object_id>/config` | Retained discovery configs |
+| `avueptz/status` | `online` / `offline` (LWT, retained) |
+| `avueptz/state` | Retained JSON state; republished within 2 s of any change (incl. IR auto-off and web UI changes) |
+| `avueptz/<object_id>/set` | Commands: `ON`/`OFF` for switches, `PRESS` for buttons, a number for numbers |
+
+Move Speed, Nudge Duration and Preset ID are held in memory and reset to defaults
+(32, 0.5 s, 1) when avuePTZ restarts.
+
+**Video.** In HA: *Settings → Devices & services → Add integration → MJPEG IP Camera*:
+* MJPEG URL: `http://avue.lan:8080/stream.mjpg`
+* Still image URL: `http://avue.lan:8080/snapshot`
+
+Example dashboard card:
+```yaml
+type: vertical-stack
+cards:
+  - type: picture-entity
+    entity: camera.avue_ptz        # name of the MJPEG camera entity you created
+    camera_view: live
+    show_state: false
+  - type: grid
+    columns: 4
+    square: false
+    cards:
+      - {type: button, entity: button.avueptz_tilt_up, icon: mdi:arrow-up}
+      - {type: button, entity: button.avueptz_tilt_down, icon: mdi:arrow-down}
+      - {type: button, entity: button.avueptz_pan_left, icon: mdi:arrow-left}
+      - {type: button, entity: button.avueptz_pan_right, icon: mdi:arrow-right}
+      - {type: button, entity: button.avueptz_zoom_in, icon: mdi:magnify-plus}
+      - {type: button, entity: button.avueptz_zoom_out, icon: mdi:magnify-minus}
+      - {type: button, entity: button.avueptz_home, icon: mdi:home}
+      - {type: button, entity: button.avueptz_stop, icon: mdi:stop}
+  - type: entities
+    entities:
+      - switch.avueptz_ir
+      - switch.avueptz_autofocus
+      - button.avueptz_wiper
+      - number.avueptz_move_speed
+      - number.avueptz_nudge
+```
+
+If latency in the HA dashboard becomes a problem, the next step is to feed
+`/stream.mjpg` through HA's built-in go2rtc for WebRTC playback.
 
 ### REST API
 

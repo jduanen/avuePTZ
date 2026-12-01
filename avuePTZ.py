@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -38,7 +39,8 @@ DEFAULTS = {
     'port': "/dev/ttyUSB0",  ##"/dev/ttyAMA0",
     'baudrate': 4800,
     'watchdog': 15,  # watchdog interval in usecs (15 secs)
-    'index': 0       # "/dev/video0"
+    'index': 0,      # "/dev/video0"
+    'mqttPort': 1883
 }
 
 BAUD_RATES = (4800, 9600)
@@ -291,6 +293,12 @@ def run(options):
         'RightDown': cam.rightDown
      }
 
+    if options.mqttBroker:
+        from avueMQTT import HAMqtt
+        HAMqtt(cam, MOVE_FUNCS, f"http://{socket.getfqdn()}:8080",
+               options.mqttBroker, options.mqttPort,
+               os.environ.get('MQTT_USERNAME'), os.environ.get('MQTT_PASSWORD')).start()
+
     @app.route('/favicon.ico')
     def favicon():
         return send_from_directory(os.path.join(app.root_path, 'static'),
@@ -513,6 +521,23 @@ def run(options):
         return Response(frame, mimetype='image/jpeg',
                         headers={'Cache-Control': 'no-cache, no-store'})
 
+    @app.route('/stream.mjpg')
+    def stream():
+        def gen():
+            last = None
+            while True:
+                with frame_lock:
+                    frame = frame_holder[0]
+                if frame is None or frame is last:
+                    time.sleep(0.01)
+                    continue
+                last = frame
+                yield (b'--frame\r\nContent-Type: image/jpeg\r\n'
+                       b'Content-Length: ' + str(len(frame)).encode() + b'\r\n\r\n' +
+                       frame + b'\r\n')
+        return Response(gen(), mimetype='multipart/x-mixed-replace; boundary=frame',
+                        headers={'Cache-Control': 'no-cache, no-store'})
+
     @app.route('/camera')
     def camera():
         return render_template('./camera.html', autoFocus=cam.autoFocusMode,
@@ -688,7 +713,8 @@ def run(options):
 
 def getOpts():
     usage = f"Usage: {sys.argv[0]} [-v] [-L <logLevel>] [-l <logFile>] " + \
-      "[-a <address>] [-b <baudrate>] [-p <port>] [-w <watchdog>] [-i <videoIndex>]"
+      "[-a <address>] [-b <baudrate>] [-p <port>] [-w <watchdog>] [-i <videoIndex>] " + \
+      "[-m <mqttBroker>] [--mqttPort <port>]"
     ap = argparse.ArgumentParser()
     ap.add_argument(
         "-L", "--logLevel", action="store", type=str,
@@ -717,6 +743,12 @@ def getOpts():
     ap.add_argument(
         "-i", "--index", action="store", type=int, default=DEFAULTS['index'],
         help="Numerical index of video capture device (postpended to '/dev/video')")
+    ap.add_argument(
+        "-m", "--mqttBroker", action="store", type=str,
+        help="MQTT broker host for Home Assistant integration (disabled if not given)")
+    ap.add_argument(
+        "--mqttPort", action="store", type=int, default=DEFAULTS['mqttPort'],
+        help="MQTT broker port")
     opts = ap.parse_args()
 
     if opts.logFile:
@@ -748,6 +780,7 @@ def getOpts():
         else:
             print("    Watchdog not enabled")
         print(f"    Video Capture:   /dev/video{opts.index}")
+        print(f"    MQTT Broker:     {opts.mqttBroker or 'disabled'}")
     return opts
 
 

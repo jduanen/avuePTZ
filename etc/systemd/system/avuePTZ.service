@@ -7,7 +7,8 @@ Type=simple
 User=jdn
 Group=jdn
 WorkingDirectory=/home/jdn/Code/avuePTZ
-ExecStart=/home/jdn/Code/avuePTZ/venv/bin/python /home/jdn/Code/avuePTZ/avuePTZ.py -L WARNING -l /dev/null -i 0
+EnvironmentFile=-/home/jdn/Code/avuePTZ/mqtt.env
+ExecStart=/home/jdn/Code/avuePTZ/venv/bin/python /home/jdn/Code/avuePTZ/avuePTZ.py -L WARNING -l /dev/null -i 0 -m gpuServer1
 Restart=always
 RestartSec=10
 
